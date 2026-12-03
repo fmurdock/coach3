@@ -1,6 +1,6 @@
 """Pydantic schemas for workout sessions, updates, and telemetry."""
 
-from datetime import datetime
+from datetime import date, datetime, time
 import uuid
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -69,6 +69,17 @@ class WorkoutSessionDetailResponse(WorkoutSessionResponse):
 class WorkoutUpdateRequest(BaseModel):
     title: str | None = Field(default=None, min_length=1, max_length=255)
     user_notes: str | None = Field(default=None, max_length=10000)
+
+
+class WorkoutReplicateRequest(BaseModel):
+    target_date: date
+    target_time: time | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    user_notes: str | None = Field(default=None, max_length=10000)
+    omit_heart_rate: bool = True
+    omit_calories: bool = True
+    omit_telemetry_metrics: bool = True
+    keep_gps_route: bool = True
 
 
 class GPXUploadRequest(BaseModel):

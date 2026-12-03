@@ -281,3 +281,157 @@ async def test_everyday_crud_preferences_and_diagnostics(db_session: AsyncSessio
         assert diag["has_recent_sync_failures"] is True
         assert len(diag["recent_sync_logs"]) == 1
         assert diag["recent_sync_logs"][0]["status"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_replicate_cardio_and_lifting_workouts(db_session: AsyncSession):
+    """Test POST /api/v1/workouts/{id}/replicate for Cardio (omissions + GPS) and Lifting (StrengthSet copy)."""
+    from src.models import GPSRoutePoint, HeartRateSample, StrengthExercise, User, WorkoutSplit
+
+    user = User(id=uuid.uuid4(), timezone="America/Los_Angeles")
+    db_session.add(user)
+    await db_session.flush()
+
+    src_start = datetime(2026, 11, 20, 15, 30, tzinfo=timezone.utc)
+    cardio_w = WorkoutSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        provider="polar",
+        external_id="polar_rep_src_1",
+        discipline="outdoor_run",
+        title="Morning Park Loop",
+        start_time_utc=src_start,
+        local_timezone="America/Los_Angeles",
+        total_duration_sec=1800.0,
+        active_duration_sec=1750.0,
+        total_distance_m=5000.0,
+        total_calories=420,
+        avg_heart_rate=148,
+        max_heart_rate=172,
+        zone2_duration_sec=1200.0,
+        avg_pace_sec_per_km=360.0,
+        elevation_gain_m=45.0,
+        status="active",
+        is_demo=False,
+    )
+    db_session.add(cardio_w)
+    await db_session.flush()
+
+    db_session.add(HeartRateSample(workout_id=cardio_w.id, timestamp_utc=src_start, elapsed_sec=10.0, bpm=145))
+    db_session.add(
+        GPSRoutePoint(
+            workout_id=cardio_w.id,
+            timestamp_utc=src_start + timedelta(seconds=10),
+            elapsed_sec=10.0,
+            latitude=37.7749,
+            longitude=-122.4194,
+            altitude_m=20.0,
+        )
+    )
+    db_session.add(
+        WorkoutSplit(
+            id=uuid.uuid4(),
+            workout_id=cardio_w.id,
+            split_index=1,
+            distance_m=1000.0,
+            duration_sec=360.0,
+            avg_pace_sec_per_km=360.0,
+            avg_heart_rate=148,
+        )
+    )
+
+    ex = StrengthExercise(
+        id=uuid.uuid4(),
+        canonical_name="Barbell Squat RepTest",
+        slug="barbell-squat-reptest",
+        category="barbell",
+        primary_muscle_group="legs",
+    )
+    db_session.add(ex)
+    lift_w = WorkoutSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        provider="coach3_gym",
+        external_id="gym_rep_src_1",
+        discipline="strength",
+        title="Leg Day",
+        start_time_utc=src_start,
+        local_timezone="America/Los_Angeles",
+        total_duration_sec=2400.0,
+        active_duration_sec=2400.0,
+        status="active",
+        is_demo=False,
+    )
+    db_session.add(lift_w)
+    await db_session.flush()
+    db_session.add(
+        StrengthSet(
+            id=uuid.uuid4(),
+            workout_session_id=lift_w.id,
+            exercise_id=ex.id,
+            set_index=1,
+            reps_completed=5,
+            weight=225.0,
+            weight_unit="lbs",
+            is_bodyweight=False,
+            added_weight=0.0,
+            completed_at=src_start,
+        )
+    )
+    await db_session.commit()
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        # 1. Replicate Cardio with default biometric omissions + Keep GPS + manual notes
+        r_cardio = await client.post(
+            f"/api/v1/workouts/{cardio_w.id}/replicate",
+            json={
+                "target_date": "2026-12-02",
+                "target_time": "07:15:00",
+                "title": "Morning Park Loop (Untracked)",
+                "user_notes": "Forgot watch, felt slightly slower on hills",
+                "omit_heart_rate": True,
+                "omit_calories": True,
+                "omit_telemetry_metrics": True,
+                "keep_gps_route": True,
+            },
+        )
+        assert r_cardio.status_code == 201
+        rep_c = r_cardio.json()
+        assert rep_c["provider"] == "coach3_manual"
+        assert rep_c["title"] == "Morning Park Loop (Untracked)"
+        assert rep_c["user_notes"] == "Forgot watch, felt slightly slower on hills"
+        assert rep_c["avg_heart_rate"] is None
+        assert rep_c["max_heart_rate"] is None
+        assert rep_c["zone2_duration_sec"] == 0.0
+        assert rep_c["total_calories"] is None
+        assert rep_c["avg_pace_sec_per_km"] is None
+        assert rep_c["total_distance_m"] == 5000.0
+
+        rep_c_id = uuid.UUID(rep_c["id"])
+        hr_rows = (await db_session.execute(select(HeartRateSample).where(HeartRateSample.workout_id == rep_c_id))).scalars().all()
+        gps_rows = (await db_session.execute(select(GPSRoutePoint).where(GPSRoutePoint.workout_id == rep_c_id))).scalars().all()
+        split_rows = (await db_session.execute(select(WorkoutSplit).where(WorkoutSplit.workout_id == rep_c_id))).scalars().all()
+        assert len(hr_rows) == 0
+        assert len(gps_rows) == 1
+        assert len(split_rows) == 0
+
+        # 2. Replicate Lifting session -> copies StrengthSet rows cleanly
+        r_lift = await client.post(
+            f"/api/v1/workouts/{lift_w.id}/replicate",
+            json={"target_date": "2026-12-02", "user_notes": "Repeated leg session"},
+        )
+        assert r_lift.status_code == 201
+        rep_l_id = uuid.UUID(r_lift.json()["id"])
+        copied_sets = (await db_session.execute(select(StrengthSet).where(StrengthSet.workout_session_id == rep_l_id))).scalars().all()
+        assert len(copied_sets) == 1
+        assert copied_sets[0].reps_completed == 5
+        assert copied_sets[0].weight == 225.0
+
+        # 3. 404 on missing workout
+        r_missing = await client.post(
+            f"/api/v1/workouts/{uuid.uuid4()}/replicate",
+            json={"target_date": "2026-12-02"},
+        )
+        assert r_missing.status_code == 404

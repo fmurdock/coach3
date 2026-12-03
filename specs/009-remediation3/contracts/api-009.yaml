@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Coach3 009-remediation3 Workout Replication API
+  version: 1.0.0
+paths:
+  /api/v1/workouts/{workout_id}/replicate:
+    post:
+      summary: Replicate an existing workout session to a new date/time with selective biometric omission
+      parameters:
+        - name: workout_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_date]
+              properties:
+                target_date:
+                  type: string
+                  format: date
+                target_time:
+                  type: string
+                  format: time
+                  nullable: true
+                title:
+                  type: string
+                  nullable: true
+                user_notes:
+                  type: string
+                  nullable: true
+                omit_heart_rate:
+                  type: boolean
+                  default: true
+                omit_calories:
+                  type: boolean
+                  default: true
+                omit_telemetry_metrics:
+                  type: boolean
+                  default: true
+                keep_gps_route:
+                  type: boolean
+                  default: true
+      responses:
+        "201":
+          description: Newly created WorkoutSessionDetailResponse
+        "404":
+          description: Source workout not found

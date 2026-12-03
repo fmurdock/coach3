@@ -531,7 +531,8 @@
             <td>${escapeHtml(durMins)} min</td>
             <td>${escapeHtml(volStr)}</td>
             <td><span style="font-weight:600; color:var(--accent); font-size:12px;">${escapeHtml(w.primary_metric_label || '—')}</span></td>
-            <td style="text-align:right;">
+            <td style="text-align:right; white-space:nowrap;">
+              <button type="button" class="btn-secondary btn-replicate-workout" style="padding:4px 8px; font-size:11px; margin-right:4px;" data-workout-id="${wid}" title="Replicate workout">⧉ Replicate</button>
               <button type="button" class="btn-secondary" style="padding:4px 10px; font-size:11px;" id="btn-expand-${wid}">Inspect ▾</button>
             </td>
           </tr>
@@ -551,6 +552,99 @@
         const wid = tr.getAttribute('data-workout-id');
         if (wid) toggleWorkoutExpansion(wid);
       });
+    });
+
+    tbody.querySelectorAll('.btn-replicate-workout').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const wid = btn.getAttribute('data-workout-id');
+        const workout = workouts.find((w) => String(w.id) === String(wid));
+        if (workout) openReplicateModal(workout);
+      });
+    });
+  }
+
+  let replicateSourceWorkout = null;
+  const repModal = document.getElementById('replicate-modal');
+
+  function openReplicateModal(workout) {
+    replicateSourceWorkout = workout;
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const srcDt = new Date(workout.start_time_utc);
+    const srcTimeStr = `${String(srcDt.getHours()).padStart(2, '0')}:${String(srcDt.getMinutes()).padStart(2, '0')}`;
+
+    document.getElementById('rep-date').value = todayStr;
+    document.getElementById('rep-time').value = srcTimeStr;
+    document.getElementById('rep-title').value = workout.title || '';
+    document.getElementById('rep-notes').value = '';
+    document.getElementById('rep-omit-hr').checked = true;
+    document.getElementById('rep-omit-cal').checked = true;
+    document.getElementById('rep-omit-metrics').checked = true;
+    document.getElementById('rep-keep-gps').checked = true;
+
+    const cardioOpts = document.getElementById('rep-cardio-options');
+    if (cardioOpts) {
+      cardioOpts.style.display = workout.discipline === 'strength' ? 'none' : 'flex';
+    }
+    if (repModal) repModal.classList.add('open');
+  }
+
+  function closeReplicateModal() {
+    replicateSourceWorkout = null;
+    if (repModal) repModal.classList.remove('open');
+  }
+
+  const btnRepClose = document.getElementById('btn-rep-close');
+  const btnRepCancel = document.getElementById('btn-rep-cancel');
+  const btnRepSubmit = document.getElementById('btn-rep-submit');
+  if (btnRepClose) btnRepClose.addEventListener('click', closeReplicateModal);
+  if (btnRepCancel) btnRepCancel.addEventListener('click', closeReplicateModal);
+  if (repModal) {
+    repModal.addEventListener('click', (e) => {
+      if (e.target === repModal) closeReplicateModal();
+    });
+  }
+  if (btnRepSubmit) {
+    btnRepSubmit.addEventListener('click', async () => {
+      if (!replicateSourceWorkout) return;
+      const targetDate = document.getElementById('rep-date').value;
+      if (!targetDate) {
+        showToast('Please select a target date.', 'error');
+        return;
+      }
+      const targetTime = document.getElementById('rep-time').value;
+      const titleVal = document.getElementById('rep-title').value.trim();
+      const notesVal = document.getElementById('rep-notes').value.trim();
+
+      btnRepSubmit.disabled = true;
+      try {
+        const res = await authFetch(`/api/v1/workouts/${replicateSourceWorkout.id}/replicate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            target_date: targetDate,
+            target_time: targetTime ? `${targetTime}:00` : null,
+            title: titleVal || null,
+            user_notes: notesVal || null,
+            omit_heart_rate: document.getElementById('rep-omit-hr').checked,
+            omit_calories: document.getElementById('rep-omit-cal').checked,
+            omit_telemetry_metrics: document.getElementById('rep-omit-metrics').checked,
+            keep_gps_route: document.getElementById('rep-keep-gps').checked,
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `Failed to replicate (HTTP ${res.status})`);
+        }
+        closeReplicateModal();
+        showToast('Workout replicated!', 'success');
+        await loadDashboardData();
+      } catch (err) {
+        showToast(err.message || 'Could not replicate workout.', 'error');
+      } finally {
+        btnRepSubmit.disabled = false;
+      }
     });
   }
 

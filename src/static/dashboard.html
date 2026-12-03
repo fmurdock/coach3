@@ -226,6 +226,18 @@
     .strength-cat-pill { display: inline-block; padding: 2px 7px; border-radius: 5px; font-size: 10px; font-weight: 700; text-transform: uppercase; background: rgba(168, 85, 247, 0.14); color: var(--purple); border: 1px solid rgba(168, 85, 247, 0.3); }
     .empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 150px; color: var(--text-muted); font-size: 13px; text-align: center; gap: 6px; }
     .pace-source-pill { font-size: 11px; color: var(--text-muted); background: rgba(30, 41, 59, 0.7); border: 1px solid var(--card-border); border-radius: 6px; padding: 3px 8px; display: inline-block; }
+
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.78); display: none; align-items: center; justify-content: center; z-index: 1000; padding: 16px; }
+    .modal-backdrop.open { display: flex; }
+    .modal-card { width: 100%; max-width: 480px; background: var(--card); border: 1px solid var(--card-border); border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .modal-header { display: flex; justify-content: space-between; align-items: center; }
+    .modal-title { font-size: 16px; font-weight: 700; color: var(--text); }
+    .modal-field { display: flex; flex-direction: column; gap: 5px; }
+    .modal-field label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
+    .modal-input { background: var(--bg); border: 1px solid var(--card-border); border-radius: 8px; color: var(--text); font-size: 13px; padding: 8px 10px; color-scheme: dark; }
+    .modal-checks { display: flex; flex-direction: column; gap: 8px; background: var(--card-subtle); border: 1px solid var(--card-border); border-radius: 8px; padding: 10px 12px; }
+    .modal-check-row { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
   </style>
   <script src="/static/vendor/chart.umd.js"></script>
 </head>
@@ -484,6 +496,44 @@
 
   <div id="pagination-bar" style="display:none; justify-content:center; padding-top:8px; margin-bottom:24px;">
     <button type="button" id="btn-load-more" class="btn-secondary">Load More Workouts</button>
+  </div>
+
+  <!-- Replicate Workout Modal -->
+  <div id="replicate-modal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="rep-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title" id="rep-modal-title">Replicate Workout</h3>
+        <button type="button" id="btn-rep-close" class="btn-secondary" style="padding:4px 10px; font-size:12px;">✕</button>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+        <div class="modal-field">
+          <label for="rep-date">New Date</label>
+          <input type="date" id="rep-date" class="modal-input" required>
+        </div>
+        <div class="modal-field">
+          <label for="rep-time">Time of Day</label>
+          <input type="time" id="rep-time" class="modal-input">
+        </div>
+      </div>
+      <div class="modal-field">
+        <label for="rep-title">Title</label>
+        <input type="text" id="rep-title" class="modal-input" maxlength="255">
+      </div>
+      <div id="rep-cardio-options" class="modal-checks">
+        <label class="modal-check-row"><input type="checkbox" id="rep-omit-hr" checked> Omit Heart Rate &amp; Zones</label>
+        <label class="modal-check-row"><input type="checkbox" id="rep-omit-cal" checked> Omit Calories</label>
+        <label class="modal-check-row"><input type="checkbox" id="rep-omit-metrics" checked> Omit Pace / Power / Cadence</label>
+        <label class="modal-check-row"><input type="checkbox" id="rep-keep-gps" checked> Keep GPS Route</label>
+      </div>
+      <div class="modal-field">
+        <label for="rep-notes">Manual Notes (differences, feel, weather)</label>
+        <textarea id="rep-notes" class="modal-input" rows="3" placeholder="e.g., Untracked run, felt a bit slower on the hills..."></textarea>
+      </div>
+      <div class="modal-actions">
+        <button type="button" id="btn-rep-cancel" class="btn-secondary">Cancel</button>
+        <button type="button" id="btn-rep-submit" class="btn-primary">Create Replicated Workout</button>
+      </div>
+    </div>
   </div>
 
   <div class="toast-container" id="toastContainer"></div>

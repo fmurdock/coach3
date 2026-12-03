@@ -3,7 +3,7 @@
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import delete, exists, func, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -20,6 +20,7 @@ from src.schemas.workout import (
     GPXUploadRequest,
     HeartRateSampleSchema,
     WorkoutDetailTelemetry,
+    WorkoutReplicateRequest,
     WorkoutSessionDetailResponse,
     WorkoutSplitSchema,
     WorkoutTableRow,
@@ -278,3 +279,158 @@ async def upload_workout_gpx(
     if not detail:
         raise HTTPException(status_code=404, detail="Workout not found")
     return detail
+
+
+@router.post("/{workout_id}/replicate", response_model=WorkoutSessionDetailResponse, status_code=status.HTTP_201_CREATED)
+async def replicate_workout(
+    workout_id: uuid.UUID,
+    payload: WorkoutReplicateRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    """Replicate a Cardio or Lifting workout to a new date/time with selective biometric omission."""
+    user = await get_or_create_default_user(db)
+    res = await db.execute(
+        select(WorkoutSession)
+        .options(
+            selectinload(WorkoutSession.heart_rate_samples),
+            selectinload(WorkoutSession.gps_route_points),
+            selectinload(WorkoutSession.splits),
+            selectinload(WorkoutSession.strength_sets),
+        )
+        .where(
+            WorkoutSession.id == workout_id,
+            WorkoutSession.user_id == user.id,
+        )
+    )
+    source = res.scalar_one_or_none()
+    if not source:
+        raise HTTPException(status_code=404, detail="Workout not found")
+
+    tz = _resolve_tz(user.timezone)
+    source_local_dt = source.start_time_utc.astimezone(tz)
+    chosen_time = payload.target_time or source_local_dt.timetz().replace(tzinfo=None)
+    new_local_dt = datetime.combine(payload.target_date, chosen_time, tzinfo=tz)
+    new_start_utc = new_local_dt.astimezone(timezone.utc)
+
+    is_strength = source.discipline == "strength"
+    omit_hr = False if is_strength else payload.omit_heart_rate
+    omit_cal = False if is_strength else payload.omit_calories
+    omit_metrics = False if is_strength else payload.omit_telemetry_metrics
+    keep_gps = False if is_strength else payload.keep_gps_route
+
+    rep_key = f"manual_rep_{uuid.uuid4().hex[:12]}"
+    new_session = WorkoutSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        provider="coach3_manual",
+        external_id=rep_key,
+        discipline=source.discipline,
+        title=(payload.title.strip() if payload.title else source.title),
+        start_time_utc=new_start_utc,
+        local_timezone=user.timezone or "UTC",
+        total_duration_sec=source.total_duration_sec,
+        active_duration_sec=source.active_duration_sec,
+        total_distance_m=source.total_distance_m,
+        total_calories=None if omit_cal else source.total_calories,
+        avg_heart_rate=None if omit_hr else source.avg_heart_rate,
+        max_heart_rate=None if omit_hr else source.max_heart_rate,
+        zone1_duration_sec=0.0 if omit_hr else source.zone1_duration_sec,
+        zone2_duration_sec=0.0 if omit_hr else source.zone2_duration_sec,
+        zone3_duration_sec=0.0 if omit_hr else source.zone3_duration_sec,
+        zone4_duration_sec=0.0 if omit_hr else source.zone4_duration_sec,
+        zone5_duration_sec=0.0 if omit_hr else source.zone5_duration_sec,
+        avg_pace_sec_per_km=None if omit_metrics else source.avg_pace_sec_per_km,
+        elevation_gain_m=source.elevation_gain_m if keep_gps else None,
+        elevation_loss_m=source.elevation_loss_m if keep_gps else None,
+        total_strokes=None if omit_metrics else source.total_strokes,
+        avg_cadence_spm=None if omit_metrics else source.avg_cadence_spm,
+        avg_power_watts=None if omit_metrics else source.avg_power_watts,
+        avg_split_sec_per_500m=None if omit_metrics else source.avg_split_sec_per_500m,
+        avg_drag_factor=None if omit_metrics else source.avg_drag_factor,
+        status="active",
+        is_demo=False,
+        user_notes=payload.user_notes if payload.user_notes is not None else None,
+    )
+    db.add(new_session)
+    await db.flush()
+
+    if not omit_hr and source.heart_rate_samples:
+        await db.execute(
+            insert(HeartRateSample),
+            [
+                {
+                    "workout_id": new_session.id,
+                    "timestamp_utc": new_start_utc + timedelta(seconds=s.elapsed_sec),
+                    "elapsed_sec": s.elapsed_sec,
+                    "bpm": s.bpm,
+                }
+                for s in source.heart_rate_samples
+            ],
+        )
+
+    if keep_gps and source.gps_route_points:
+        await db.execute(
+            insert(GPSRoutePoint),
+            [
+                {
+                    "workout_id": new_session.id,
+                    "timestamp_utc": new_start_utc + timedelta(seconds=pt.elapsed_sec),
+                    "elapsed_sec": pt.elapsed_sec,
+                    "latitude": pt.latitude,
+                    "longitude": pt.longitude,
+                    "altitude_m": pt.altitude_m,
+                }
+                for pt in source.gps_route_points
+            ],
+        )
+
+    if not omit_metrics and source.splits:
+        await db.execute(
+            insert(WorkoutSplit),
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "workout_id": new_session.id,
+                    "split_index": sp.split_index,
+                    "split_type": sp.split_type,
+                    "distance_m": sp.distance_m,
+                    "duration_sec": sp.duration_sec,
+                    "avg_pace_sec_per_km": sp.avg_pace_sec_per_km,
+                    "avg_power_watts": sp.avg_power_watts,
+                    "avg_cadence_spm": sp.avg_cadence_spm,
+                    "avg_heart_rate": None if omit_hr else sp.avg_heart_rate,
+                    "avg_split_sec_per_500m": sp.avg_split_sec_per_500m,
+                }
+                for sp in source.splits
+            ],
+        )
+
+    if is_strength and source.strength_sets:
+        await db.execute(
+            insert(StrengthSet),
+            [
+                {
+                    "id": uuid.uuid4(),
+                    "workout_session_id": new_session.id,
+                    "exercise_id": st.exercise_id,
+                    "set_index": st.set_index,
+                    "reps_completed": st.reps_completed,
+                    "target_reps": st.target_reps,
+                    "weight": st.weight,
+                    "weight_unit": st.weight_unit,
+                    "is_bodyweight": st.is_bodyweight,
+                    "added_weight": st.added_weight,
+                    "rpe": st.rpe,
+                    "is_warmup": st.is_warmup,
+                    "rest_seconds": st.rest_seconds,
+                    "submission_key": rep_key,
+                    "idempotency_key": f"{rep_key}:{idx}",
+                    "completed_at": new_start_utc,
+                }
+                for idx, st in enumerate(source.strength_sets, start=1)
+            ],
+        )
+
+    await db.flush()
+    await db.refresh(new_session)
+    return new_session
