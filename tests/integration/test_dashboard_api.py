@@ -229,6 +229,70 @@ async def test_workouts_list_window_offset_warmup_exclusion_and_bounds(db_sessio
         assert r_page2.status_code == 200
         assert r_page2.json()[0]["id"] != r_page1.json()[0]["id"]
 
+
+@pytest.mark.asyncio
+async def test_erg_workouts_prioritize_watts_hr_and_expose_cadence_in_detail(db_session: AsyncSession):
+    """Erg sessions (indoor_row & erg_bike) prioritize watts + HR in primary_metric_label and expose power/cadence on detail."""
+    from datetime import datetime, timezone
+    import uuid
+    from src.models import User, WorkoutSession
+
+    user = User(id=uuid.uuid4(), timezone="UTC")
+    db_session.add(user)
+    await db_session.flush()
+
+    now = datetime.now(timezone.utc)
+    row_w = WorkoutSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        provider="concept2",
+        external_id="c2_row_erg_fix",
+        discipline="indoor_row",
+        title="2k Row Test",
+        start_time_utc=now,
+        total_duration_sec=450.0,
+        active_duration_sec=450.0,
+        total_distance_m=2000.0,
+        avg_heart_rate=168,
+        avg_power_watts=245.0,
+        avg_cadence_spm=28.0,
+        avg_split_sec_per_500m=112.5,
+        status="active",
+    )
+    bike_w = WorkoutSession(
+        id=uuid.uuid4(),
+        user_id=user.id,
+        provider="concept2",
+        external_id="c2_bike_erg_fix",
+        discipline="erg_bike",
+        title="BikeErg Threshold",
+        start_time_utc=now,
+        total_duration_sec=1800.0,
+        active_duration_sec=1800.0,
+        total_distance_m=15000.0,
+        avg_heart_rate=154,
+        avg_power_watts=210.0,
+        avg_cadence_spm=88.0,
+        status="active",
+    )
+    db_session.add_all([row_w, bike_w])
+    await db_session.commit()
+
+    app.dependency_overrides[get_db] = lambda: db_session
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        list_resp = await client.get("/api/v1/workouts?window=30d&limit=10")
+        assert list_resp.status_code == 200
+        by_id = {item["id"]: item for item in list_resp.json()}
+        assert by_id[str(row_w.id)]["primary_metric_label"] == "245W · 168 bpm"
+        assert by_id[str(bike_w.id)]["primary_metric_label"] == "210W · 154 bpm"
+
+        detail_resp = await client.get(f"/api/v1/workouts/{bike_w.id}/detail")
+        assert detail_resp.status_code == 200
+        detail = detail_resp.json()
+        assert detail["avg_power_watts"] == 210.0
+        assert detail["avg_cadence_spm"] == 88.0
+
         # Critiques limit > 100 rejected with 422
         r_bad_lim = await client.get("/api/v1/coaching/critiques/recent?limit=500")
         assert r_bad_lim.status_code == 422

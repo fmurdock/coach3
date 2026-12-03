@@ -183,6 +183,8 @@ class WorkoutDetailTelemetry(BaseModel):
     avg_heart_rate: int | None = None
     max_heart_rate: int | None = None
     avg_pace_sec_per_km: float | None = None
+    avg_power_watts: float | None = None
+    avg_cadence_spm: float | None = None
     elevation_gain_m: float | None = None
     elevation_loss_m: float | None = None
     rest_distance_m: float | None = None

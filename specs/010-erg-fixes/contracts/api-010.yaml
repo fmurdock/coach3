@@ -1,0 +1,11 @@
+openapi: 3.1.0
+info:
+  title: Coach3 010-erg-fixes API Deltas
+  version: 1.0.0
+paths:
+  /api/v1/workouts:
+    get:
+      summary: List workouts with power+HR primary_metric_label for indoor_row and erg_bike
+  /api/v1/workouts/{workout_id}/detail:
+    get:
+      summary: Return WorkoutDetailTelemetry including avg_power_watts and avg_cadence_spm

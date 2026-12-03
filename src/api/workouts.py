@@ -34,14 +34,21 @@ analytics_service = AnalyticsService()
 
 
 def _format_primary_metric(w: WorkoutSession, working_set_count: int = 0) -> str:
-    if w.discipline == "indoor_row":
-        if w.avg_split_sec_per_500m:
+    if w.discipline in ("indoor_row", "erg_bike"):
+        if w.avg_power_watts and w.avg_heart_rate:
+            return f"{w.avg_power_watts:.0f}W · {w.avg_heart_rate} bpm"
+        if w.avg_power_watts:
+            return f"{w.avg_power_watts:.0f}W avg"
+        if w.avg_heart_rate:
+            return f"{w.avg_heart_rate} bpm avg"
+        if w.discipline == "indoor_row" and w.avg_split_sec_per_500m:
             m = int(w.avg_split_sec_per_500m // 60)
             s = w.avg_split_sec_per_500m % 60
             return f"Split {m}:{s:04.1f}/500m"
-        elif w.avg_power_watts:
-            return f"{w.avg_power_watts:.0f}W avg"
-        return f"{int(w.total_distance_m)}m rowed"
+        if w.discipline == "indoor_row":
+            return f"{int(w.total_distance_m)}m rowed"
+        dist_km = (w.total_distance_m or 0.0) / 1000.0
+        return f"{dist_km:.1f} km cycled"
     elif w.discipline == "outdoor_run":
         dist_km = (w.total_distance_m or 0.0) / 1000.0
         if w.avg_pace_sec_per_km:
@@ -49,11 +56,6 @@ def _format_primary_metric(w: WorkoutSession, working_set_count: int = 0) -> str
             s = int(w.avg_pace_sec_per_km % 60)
             return f"{dist_km:.2f} km @ {m}:{s:02d}/km"
         return f"{dist_km:.2f} km run"
-    elif w.discipline == "erg_bike":
-        dist_km = (w.total_distance_m or 0.0) / 1000.0
-        if w.avg_power_watts:
-            return f"{w.avg_power_watts:.0f}W · {dist_km:.1f} km"
-        return f"{dist_km:.1f} km cycled"
     elif w.discipline == "strength":
         return f"{working_set_count} working sets"
     return f"{int(w.total_duration_sec // 60)} mins"

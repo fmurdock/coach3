@@ -808,7 +808,7 @@
       ${controlsHtml}
       ${chartHtml}
       ${renderRouteMapCard(workoutId, data)}
-      ${renderSplitsTable(workoutId, data.splits, data.rest_distance_m)}
+      ${renderSplitsTable(workoutId, data.splits, data.rest_distance_m, data.discipline)}
     `;
 
     // Wire mode toggle buttons
@@ -873,6 +873,10 @@
     }
   }
 
+  function cadenceUnitFor(discipline) {
+    return discipline === 'erg_bike' ? 'RPM' : 'SPM';
+  }
+
   function renderSessionSummaryAndZones(data) {
     const stats = [];
     if (data.total_duration_sec) {
@@ -885,6 +889,17 @@
           : `${mins}:${secs < 10 ? '0' : ''}${secs}`;
       stats.push({ label: 'Duration', val: durFormatted, sub: data.discipline === 'indoor_row' ? 'Work time' : 'Elapsed' });
     }
+    if (data.avg_power_watts !== null && data.avg_power_watts !== undefined && (data.discipline === 'indoor_row' || data.discipline === 'erg_bike')) {
+      stats.push({ label: 'Avg Power', val: `${Math.round(data.avg_power_watts)} W`, sub: 'Output' });
+    }
+    if (data.avg_heart_rate || data.max_heart_rate) {
+      stats.push({ label: 'Heart Rate', val: `${data.avg_heart_rate || '—'} bpm`, sub: data.max_heart_rate ? `Max ${data.max_heart_rate} bpm` : '' });
+    }
+    if (data.avg_cadence_spm !== null && data.avg_cadence_spm !== undefined && (data.discipline === 'indoor_row' || data.discipline === 'erg_bike')) {
+      const unit = cadenceUnitFor(data.discipline);
+      const subText = data.discipline === 'erg_bike' ? 'rotations/min' : 'strokes/min';
+      stats.push({ label: 'Cadence', val: `${Math.round(data.avg_cadence_spm)} ${unit}`, sub: subText });
+    }
     if (data.total_distance_m && data.total_distance_m > 0) {
       if (data.discipline === 'outdoor_run') {
         stats.push({ label: 'Distance', val: `${(data.total_distance_m * 0.000621371).toFixed(2)} mi`, sub: `${(data.total_distance_m / 1000).toFixed(2)} km` });
@@ -894,9 +909,6 @@
     }
     if (data.discipline === 'outdoor_run' && data.avg_pace_sec_per_km) {
       stats.push({ label: 'Avg Pace', val: `${formatMinSec(data.avg_pace_sec_per_km * 1.609344, false)} /mi`, sub: `${formatMinSec(data.avg_pace_sec_per_km, false)} /km` });
-    }
-    if (data.avg_heart_rate || data.max_heart_rate) {
-      stats.push({ label: 'Heart Rate', val: `${data.avg_heart_rate || '—'} bpm`, sub: data.max_heart_rate ? `Max ${data.max_heart_rate} bpm` : '' });
     }
     if (data.total_calories) {
       stats.push({ label: 'Calories', val: `${data.total_calories} kcal`, sub: '' });
@@ -1132,9 +1144,10 @@
       };
     }
 
+    const cadenceUnit = cadenceUnitFor(discipline);
     if (hasSpm) {
       datasets.push({
-        label: 'SPM',
+        label: cadenceUnit,
         data: timeSeries.map((pt) => ({ x: pt.elapsed_sec, y: pt.cadence_spm })),
         borderColor: '#818cf8',
         yAxisID: 'ySPM',
@@ -1147,7 +1160,7 @@
         type: 'linear',
         position: 'right',
         min: 0,
-        title: { display: true, text: 'SPM', color: '#818cf8' },
+        title: { display: true, text: cadenceUnit, color: '#818cf8' },
         ticks: { color: '#818cf8' },
         grid: { display: false },
       };
@@ -1170,7 +1183,7 @@
                 const yVal = c.parsed ? c.parsed.y : null;
                 if (yVal === null || yVal === undefined) return '';
                 if (c.dataset.yAxisID === 'yHR') return `Heart Rate: ${yVal} bpm`;
-                if (c.dataset.yAxisID === 'ySPM') return `SPM: ${yVal}`;
+                if (c.dataset.yAxisID === 'ySPM') return `${cadenceUnit}: ${yVal}`;
                 if (discipline === 'outdoor_run') {
                   return `Pace: ${formatMinSec(yVal, false)}/km (${formatMinSec(yVal * 1.609344, false)}/mi)`;
                 }
@@ -1231,10 +1244,12 @@
     });
   }
 
-  function renderSplitsTable(workoutId, splits, restDistanceM) {
+  function renderSplitsTable(workoutId, splits, restDistanceM, discipline) {
     if (!splits || splits.length === 0) return '';
     let workCounter = 0;
     const wid = escapeHtml(workoutId);
+    const cadenceUnit = cadenceUnitFor(discipline);
+    const isErg = discipline === 'indoor_row' || discipline === 'erg_bike';
 
     const rows = splits
       .map((sp) => {
@@ -1253,6 +1268,7 @@
         if (sp.avg_heart_rate) hrParts.push(`Avg ${sp.avg_heart_rate}`);
         if (sp.peak_heart_rate) hrParts.push(`Peak ${sp.peak_heart_rate}`);
         const hrDisplay = hrParts.length ? `${hrParts.join(' · ')} bpm` : '—';
+        const cadDisplay = sp.avg_cadence_spm ? `${Math.round(sp.avg_cadence_spm)} ${cadenceUnit}` : '—';
 
         const labelHtml = hasGraph
           ? `${escapeHtml(typeLabel)} <span style="font-size:10px; color:var(--accent); font-weight:600; margin-left:6px;" id="int-btn-${wid}-${sp.split_index}">📈 Graph ▾</span>`
@@ -1266,12 +1282,13 @@
             <td><strong>${escapeHtml(paceDisplay)}</strong></td>
             <td>${escapeHtml(hrDisplay)}</td>
             <td>${sp.avg_power_watts ? `${Math.round(sp.avg_power_watts)}W` : '—'}</td>
+            ${isErg ? `<td>${escapeHtml(cadDisplay)}</td>` : ''}
           </tr>
         `;
         if (hasGraph) {
           html += `
             <tr id="int-drawer-${wid}-${sp.split_index}" style="display:none;">
-              <td colspan="6" style="padding: 4px 8px 12px 8px;">
+              <td colspan="${isErg ? 7 : 6}" style="padding: 4px 8px 12px 8px;">
                 <div class="interval-chart-box">
                   <div class="interval-chart-title">Workout Graph: ${escapeHtml(typeLabel)}</div>
                   <div style="height:220px; position:relative;">
@@ -1296,7 +1313,7 @@
         <h4 style="font-size:12px; color:var(--text-muted); text-transform:uppercase;">Split &amp; Interval Breakdown</h4>
         <table class="split-summary-table">
           <thead>
-            <tr><th>Interval / Split</th><th>Duration</th><th>Distance</th><th>Split / Pace</th><th>Heart Rate</th><th>Power</th></tr>
+            <tr><th>Interval / Split</th><th>Duration</th><th>Distance</th><th>Split / Pace</th><th>Heart Rate</th><th>Power</th>${isErg ? `<th>Cadence (${escapeHtml(cadenceUnit)})</th>` : ''}</tr>
           </thead>
           <tbody>${rows}</tbody>
         </table>

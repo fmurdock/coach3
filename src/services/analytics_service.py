@@ -693,6 +693,8 @@ class AnalyticsService:
             avg_heart_rate=w.avg_heart_rate,
             max_heart_rate=w.max_heart_rate,
             avg_pace_sec_per_km=w.avg_pace_sec_per_km,
+            avg_power_watts=w.avg_power_watts,
+            avg_cadence_spm=w.avg_cadence_spm,
             elevation_gain_m=w.elevation_gain_m,
             elevation_loss_m=w.elevation_loss_m,
             rest_distance_m=rest_dist,
